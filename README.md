@@ -1,47 +1,99 @@
-# Fake Review Detection (English & Russian, classical NLP)
+# PeerNotes
 
-Binary text classification: is a product review **real** (human-written) or **fake** (machine-generated)?
-Classical NLP only: TF-IDF (word/lemma + character n-grams) → linear SVM. No LLM in the detector.
+Платформа для обмена учебными материалами между студентами: конспекты, шпаргалки, тренировочные тесты.
+**Frontend:** React (Vite) · **Backend:** Node.js (Express) · **DB:** PostgreSQL
 
-**Held-out test results (macro-F1):** English **0.956** (8,083 reviews; baseline 0.859) · Russian **0.956** (409 reviews; baseline 0.726).
-**Main limitation:** on reviews written by a modern LLM, the Russian model catches only **28%** of fakes.
+## Быстрый старт
 
-Full details, dataset cards, configs and the result tables are in **[TECHNICAL.md](TECHNICAL.md)**; the write-up is in `Fake_Review_Detection_Report_EN_RU.pdf`.
+Нужно: Node.js 18+ и PostgreSQL 14+.
 
-## Setup
 ```bash
-pip install -r requirements.txt          # Python 3.13/3.14, CPU only
-```
-Windows: use `py` instead of `python` and `curl.exe` instead of `curl`.
+# 1. База данных (любой вариант)
+docker compose up -d                       # PostgreSQL в Docker
+# или локально:  createdb peernotes
 
-## Data (not redistributed: download once)
-```bash
-curl -L -o data/fake.csv "https://raw.githubusercontent.com/SayamAlt/Fake-Reviews-Detection/main/fake%20reviews%20dataset.csv"
-curl -L -o data_ru/rureviews.csv "https://raw.githubusercontent.com/sismetanin/rureviews/master/women-clothing-accessories.3-class.balanced.csv"
-```
-- English: Salminen et al. (2022), 40,412 Amazon reviews after cleaning, 50% real / 50% GPT-2-generated. Original: https://osf.io/tyue9/
-- Russian: 1,022 real reviews (RuReviews) + 1,022 fakes we generated with ruGPT-3 and Qwen2.5 (`data_ru/fake_*.csv`, included). Plus a 162 + 162 modern-LLM probe set (`data_ru/fake_claude.txt`).
+# 2. Зависимости
+npm run install:all
 
-## Training and evaluation (reported numbers)
-```bash
-python defense_eval.py ru    # ~1 min
-python defense_eval.py en    # ~15-25 min on a laptop CPU
-```
-Protocol: fixed stratified 80/20 train/test split (seed 42) → hyperparameter C chosen by cross-validation **on train only** → refit on train → **one** evaluation on test.
-Outputs: `results*/defense_results_*.csv` (metrics table), `defense_report_*.json` (config, tuning, timing, near-duplicate check), `defense_curves_*.png` (learning and validation curves), `defense_epochs_*.png` (loss per epoch), `defense_cm_*.png` (confusion matrices), `defense_examples_*.csv` (correct and incorrect examples), and the checkpoints `results/model_en.joblib`, `results_ru/model_ru.joblib`.
+# 3. Настройки
+cp server/.env.example server/.env         # поправьте DATABASE_URL при необходимости
 
-## Inference
-```bash
-python predict.py "Отличное платье, рекомендую!" "Great product, works as described."
-python -m streamlit run app.py            # web demo at http://localhost:8501 (shows the preprocessing and top features)
-```
-Score > 0 → fake, < 0 → real; values near 0 mean the model is unsure.
+# 4. Схема + демо-данные
+npm run db:init
 
-## Exploratory analyses
-| Script | What it shows |
-|---|---|
-| `experiments.py` (~4 min) | English model comparison, punctuation-shortcut ablation, top n-grams, errors by length |
-| `cross_category_fair.py` | Size-matched test on unseen product categories |
-| `experiments_ru.py` | Russian 5-fold CV, leave-one-generator-out, English model applied to Russian |
-| `make_report.py` | Builds the PDF report |
-| `generate_ru.py` | Regenerates the Russian fakes (`pip install -r requirements-generate.txt`, ~35 min CPU) |
+# 5. Запуск (два терминала)
+npm run dev:server                         # API → http://localhost:4000
+npm run dev:client                         # сайт → http://localhost:5173
+```
+
+Демо-аккаунты (пароль `password123`):
+- `teacher@kbtu.kz` — студент, аккаунт для проверки преподавателем
+- `karina@kbtu.kz` — студент
+- `moderator@kbtu.kz` — модератор QA/CM
+
+При первом запуске на пустой базе сервер сам создаёт таблицы и демо-данные.
+`npm run db:init` — полностью пересоздать базу (все загрузки удалятся).
+
+Демо без бэкенда: `npm run build:demo --prefix client` → `client/dist-demo/index.html` (всё работает в браузере на моковых данных).
+
+Продакшн-режим: `npm run build && npm start` — Express раздаёт собранный React на http://localhost:4000.
+
+## Что реализовано (MVP 1–6)
+
+| # | Блок | Что есть |
+|---|------|----------|
+| 1 | Аутентификация и профиль | Регистрация только с доменом из `ALLOWED_EMAIL_DOMAINS` (поддомены тоже), JWT, профиль: имя, факультет, курсы; «Мои материалы» (загруженные / скачанные) |
+| 2 | Загрузка | PDF, PNG, JPG, WEBP, DOCX до 20 МБ; метаданные: курс, тема, преподаватель, семестр, тип, язык; обязательный чекбокс «честной загрузки» |
+| 3 | Классификация и поиск | Курс, тема и преподаватель выбираются из списка или вписываются студентом при загрузке (новые сразу появляются в фильтрах, совпадения без учёта регистра и лишних пробелов); поиск + фильтры (курс, тема, преподаватель, тип, язык, семестр, «только мои курсы»); сортировка: новые / лучшие / популярные; превью первой страницы |
+| 4 | Социальный слой | «Полезно / не полезно», комментарии, жалобы (дубликат, правила, качество) |
+| 5 | Модерация | Автопроверка при загрузке (реальный формат по magic bytes, точные дубликаты по SHA-256, битые/запароленные PDF), после неё материал публикуется сразу и автор получает +10 кредитов; модератор подключается только после жалобы: оставить / скрыть (кредиты за материал списываются) / удалить; автоскрытие после 3 жалоб |
+| 6 | Swap Credits | +20 при регистрации, +10 автору при публикации, −2 за скачивание чужого материала (повторно бесплатно), история кредитов, топ авторов |
+
+**Превью не раскрывает файл целиком:** сервер при загрузке сохраняет только первую страницу PDF (pdf-lib) или уменьшенную копию изображения (sharp). Полный файл отдаётся только после оплаты кредитами.
+
+## Структура
+
+```
+server/
+  src/index.js            Express, раздача client/dist
+  src/schema.sql          таблицы PostgreSQL
+  src/seed.js             схема + демо-данные (npm run db:init)
+  src/files.js            автопроверка формата, хэш, генерация превью
+  src/routes/auth.js      /api/auth — регистрация, вход, профиль, мои материалы, кредиты
+  src/routes/catalog.js   /api/catalog — курсы, темы, преподаватели, топ авторов
+  src/routes/materials.js /api/materials — поиск, загрузка, превью, скачивание, оценки, комментарии, жалобы
+  src/routes/moderation.js /api/moderation — очередь, жалобы, одобрение/отклонение
+client/
+  src/pages/              Catalog, Material, Upload, My, Profile, Moderation, Auth
+  src/components/         Layout, MaterialCard, Preview (pdf.js), Icons
+  src/index.css           дизайн-система (светлая + тёмная тема)
+```
+
+## Настройки (`server/.env`)
+
+| Переменная | По умолчанию | |
+|---|---|---|
+| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/peernotes` | |
+| `JWT_SECRET` | — | обязательно поменять |
+| `ALLOWED_EMAIL_DOMAINS` | `kbtu.kz` | через запятую: `kbtu.kz,sdu.edu.kz` |
+| `PORT` | `4000` | |
+| `MAX_FILE_MB` | `20` | |
+| `BREVO_API_KEY` | — | ключ Brevo для писем с кодом подтверждения; без него подтверждение почты выключено |
+| `EMAIL_FROM` | — | адрес отправителя, подтверждённый в Brevo (Senders) |
+
+Правила кредитов — в `server/src/config.js`.
+
+## Деплой (бесплатно: Render + Neon)
+
+Файлы и превью хранятся в PostgreSQL (таблица `files`), поэтому диск хостинга не нужен.
+
+1. **База:** neon.tech → войти через GitHub → New project → скопировать *Connection string* (`postgresql://…?sslmode=require`).
+2. **Сайт:** render.com → войти через GitHub → New → **Blueprint** → выбрать репозиторий `peernotes` (Render прочитает `render.yaml`) → вставить строку из Neon в `DATABASE_URL` → Apply.
+3. Через ~5 минут сайт доступен по адресу `https://peernotes-xxxx.onrender.com`. Первый запуск сам создаёт таблицы и демо-аккаунты.
+
+На бесплатном плане Render сервис «засыпает» после 15 минут без запросов: первое открытие занимает ~50 секунд. Откройте сайт заранее перед показом.
+
+## Что добавить после MVP
+
+- Напоминания об экзаменах, доска запросов, AI-режим (флешкарты/квиз через LLM API)
+- Команда `npm run db:init` **пересоздаёт** таблицы — не запускайте её на боевой базе
